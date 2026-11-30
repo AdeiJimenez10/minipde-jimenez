@@ -1,0 +1,576 @@
+% =============================================================================
+%  Actividad 1 · Difusión estacionaria con conductividad variable
+%  Métodos Numéricos en Ecuaciones Diferenciales · Curso 2026-2027
+%
+%  Compilación (desde la carpeta reports/):
+%      pdflatex actividad1.tex   (dos veces, para el índice y las referencias)
+%  Las tablas (actividad1/tablas/*.tex), los valores citados (valores.tex) y las
+%  figuras (actividad1/figuras/*.pdf) los genera:
+%      python examples/activity1_diffusion.py
+% =============================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[spanish,es-noshorthands,es-nodecimaldot,es-tabla]{babel}
+\usepackage[a4paper,margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage[table]{xcolor}
+\usepackage{soul}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{enumitem}
+\usepackage{float}
+\usepackage{microtype}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{actividad1/figuras/}}
+\input{actividad1/tablas/valores.tex}
+
+% ---------------------------------------------------------------- datos de entrega
+\newcommand{\estudiante}{Adei Jimenez}
+\newcommand{\repositorio}{\url{https://github.com/AdeiJimenez10/minipde-jimenez}}
+\newcommand{\rama}{\texttt{actividad/difusion-estacionaria}}
+\newcommand{\etiqueta}{\texttt{actividad1-v1.0}}
+% Sustituir por la salida de:  git rev-parse --short actividad1-v1.0
+\newcommand{\commithash}{\hl{COMPLETAR}}
+
+\definecolor{navy}{HTML}{0E233B}
+\definecolor{azul}{HTML}{2563EB}
+\definecolor{teal}{HTML}{14B8A6}
+\sethlcolor{yellow}
+\setlist{itemsep=1pt,topsep=3pt}
+\setlength{\parskip}{3pt}
+\renewcommand{\arraystretch}{1.12}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\dx}{\Delta x}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Actividad 1 · Difusión estacionaria}
+\fancyhead[R]{\small MiniPDE}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\begin{document}
+
+% ============================================================================ portada
+\pagenumbering{Alph}
+\begin{titlepage}
+\centering
+\vspace*{3cm}
+{\Large\bfseries\color{teal} ACTIVIDAD 1\par}
+\vspace{0.6cm}
+{\huge\bfseries\color{navy} Difusión estacionaria\\[2pt] con conductividad variable\par}
+\vspace{0.4cm}
+{\Large\bfseries\color{azul} Del modelo físico al solver verificable\par}
+\vspace{1.4cm}
+{\large Métodos Numéricos en Ecuaciones Diferenciales\\ Curso 2026--2027\par}
+\vspace{0.3cm}
+{\large Proyecto transversal MiniPDE · Hito individual\par}
+\vspace{2cm}
+\rowcolors{1}{gray!10}{gray!10}
+\begin{tabular}{>{\bfseries}l l}
+\toprule
+Estudiante & \estudiante \\
+Repositorio & \repositorio \\
+Rama & \rama \\
+Etiqueta evaluada & \etiqueta \\
+Hash corto del commit & \commithash \\
+Fecha de entrega & 6 de diciembre de 2026 \\
+\bottomrule
+\end{tabular}
+\vfill
+\end{titlepage}
+
+\pagenumbering{roman}
+\tableofcontents
+\thispagestyle{fancy}
+\clearpage
+\pagenumbering{arabic}
+
+% ============================================================================ resumen
+\section*{Resumen}
+\addcontentsline{toc}{section}{Resumen}
+Se desarrolla, dentro del proyecto MiniPDE, un solver reproducible para la ecuación de difusión
+estacionaria unidimensional $-(k u')' = q$ con conductividad variable, condición de Dirichlet en
+$x=0$ y condición convectiva de Robin en $x=L$. La ecuación se discretiza en forma conservativa
+mediante balances de flujo en volúmenes de control centrados en los nodos, con la conductividad de
+interfaz obtenida por media armónica (y, para comparar, aritmética). La frontera de Robin se trata
+con un balance en media celda que incluye la fuente, lo que mantiene el carácter conservativo y el
+orden dos. El sistema tridiagonal se resuelve con SciPy, NumPy y un algoritmo de Thomas propio, que
+coinciden hasta el redondeo. La verificación con una solución manufacturada en seis mallas
+($N=21$ a $641$) da un orden observado de \pInfMin{} en norma $L^\infty$ y entre \pLtwoMin{} y
+\pLtwoMax{} en $L^2$, residuos algebraicos inferiores a \resMax{} y un defecto del balance global
+de energía inferior a \balMax. Por último se estudia una placa de material con gradiente funcional
+metal--cerámica expuesta a gases a 800\,°C y con absorción volumétrica de radiación: la cara
+expuesta alcanza \TLfis\,°C, y la media armónica reduce el error en mallas gruesas casi a la mitad.
+Once tests automatizados cubren el ensamblaje, las condiciones de contorno, el caso de referencia,
+el orden y el balance.
+
+% ============================================================================ 1
+\section{Formulación del problema y supuestos}
+
+\subsection{Fenómeno y variables}
+Se modela la conducción de calor estacionaria en una barra o placa delgada cuya temperatura solo
+varía a lo largo de $x\in[0,L]$. La incógnita $u(x)$ es la temperatura; $k(x)>0$ es la conductividad
+térmica, que varía con la posición (material heterogéneo o con gradiente de composición), y $q(x)$
+es la potencia generada por unidad de volumen (efecto Joule, absorción de radiación\ldots). El flujo
+de calor por unidad de área es $F=-k\,du/dx$ (ley de Fourier), positivo en el sentido de $+x$.
+
+\begin{table}[!htb]
+\centering\small
+\caption{Variables y parámetros del modelo.}
+\begin{tabular}{lll}
+\toprule
+Símbolo & Significado & Unidades (SI)\\
+\midrule
+$x$, $L$ & posición y longitud del dominio & m\\
+$u(x)$ & temperatura & K (o °C)\\
+$k(x)$ & conductividad térmica, $k>0$ & W/(m·K)\\
+$q(x)$ & fuente volumétrica de calor & W/m³\\
+$F=-k\,u'$ & flujo de calor por unidad de área & W/m²\\
+$u_0$ & temperatura impuesta en $x=0$ & K\\
+$h$ & coeficiente de transferencia convectiva, $h\ge 0$ & W/(m²·K)\\
+$u_\infty$ & temperatura del fluido exterior en $x=L$ & K\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Ecuación y condiciones de contorno}
+El balance de energía en un elemento $dx$, junto con la ley de Fourier, conduce a
+\begin{equation}
+-\frac{d}{dx}\left[k(x)\,\frac{du}{dx}\right]=q(x),\qquad 0<x<L,
+\label{eq:edo}
+\end{equation}
+con una condición de Dirichlet (temperatura impuesta, p.\,ej.\ una pared refrigerada) y una de Robin
+(intercambio convectivo con un fluido, ley de enfriamiento de Newton):
+\begin{equation}
+u(0)=u_0,\qquad -k(L)\,u'(L)=h\,\bigl[u(L)-u_\infty\bigr].
+\label{eq:cc}
+\end{equation}
+Con $h=0$ la frontera es adiabática (Neumann) y con $h\to\infty$ se recupera $u(L)=u_\infty$. Como
+hay una condición de Dirichlet y $h\ge0$, la solución es única. Integrando \eqref{eq:edo} se obtiene
+el \textbf{balance global de energía}, que se usará para verificar el código:
+\begin{equation}
+F(L)-F(0)=\int_0^L q(x)\,dx,\qquad F(L)=h\,[u(L)-u_\infty].
+\label{eq:balance}
+\end{equation}
+\textbf{Coherencia dimensional:} $[k u']=\mathrm{W/(m\,K)\cdot K/m=W/m^2}$, luego
+$[(ku')']=\mathrm{W/m^3}=[q]$; en la condición de Robin
+$[h(u-u_\infty)]=\mathrm{W/(m^2K)\cdot K=W/m^2}=[ku']$. El caso manufacturado es adimensional.
+
+\subsection{Supuestos y limitaciones del modelo}
+Régimen estacionario y conducción unidimensional (sin pérdidas laterales); $k$ depende solo de $x$, no de
+la temperatura, así que el problema es lineal (con $k=k(u)$ habría que iterar con Picard o Newton); $h$ y
+$u_\infty$ constantes, sin radiación superficial (no lineal, $\propto u^4$); contacto térmico perfecto,
+sin resistencias de contacto ni cambios de fase.
+
+\subsection{Casos estudiados}
+\textbf{Caso A, de verificación (solución manufacturada).} Se elige una solución suave que no es polinómica,
+para que el esquema no la reproduzca exactamente:
+\begin{equation}
+u(x)=1+\sin(\pi x)+x,\qquad k(x)=1+x^2,\qquad L=1,\qquad h=2 .
+\end{equation}
+La fuente se deduce analíticamente, $q=-(k'u'+k\,u'')$, y $u_\infty$ se obtiene de la propia
+condición de Robin, $u_\infty=u(L)+k(L)u'(L)/h=3-\pi$. Así $u$ satisface exactamente la ecuación y
+ambas condiciones ($u_0=u(0)=1$):
+\begin{equation}
+q(x)=(1+x^2)\,\pi^2\sin(\pi x)-2x\,[\pi\cos(\pi x)+1].
+\end{equation}
+\textbf{Caso B, físico.} Placa de $L=20$\,mm de un material con gradiente funcional (FGM): metálica
+($k_m=40$\,W/(m·K)) en la cara refrigerada $x=0$ y cerámica ($k_c=2$\,W/(m·K)) en la cara $x=L$,
+expuesta a gases de combustión. La cerámica semitransparente absorbe radiación según la ley de
+Beer--Lambert:
+\begin{equation}
+k(x)=k_c+(k_m-k_c)\Bigl(1-\frac{x}{L}\Bigr)^{2},\qquad q(x)=q_0\,e^{-(L-x)/\delta},
+\end{equation}
+con $q_0=2$\,MW/m³, $\delta=2$\,mm, $u_0=30$\,°C, $h=150$\,W/(m²·K) y $u_\infty=800$\,°C. El
+contraste de conductividad, $20{:}1$, hace relevante la elección de la media en las interfaces.
+
+% ============================================================================ 2
+\section{Discretización y condiciones de contorno}
+
+\subsection{Malla y numeración}
+Se usa una malla uniforme de $N$ nodos, $x_i=i\,\dx$ con $i=0,\dots,N-1$ y $\dx=L/(N-1)$; los nodos
+$0$ y $N-1$ están en las fronteras. Cada nodo interior tiene asociado el volumen de control
+$[x_{i-1/2},x_{i+1/2}]$, de anchura $\dx$, cuyas caras son los puntos medios $x_{i\pm1/2}=x_i\pm\dx/2$.
+Los nodos de frontera tienen media celda, de anchura $\dx/2$.
+
+\subsection{Nodo interior: balance de flujos}
+Integrar \eqref{eq:edo} sobre el volumen de control da, exactamente,
+$F(x_{i+1/2})-F(x_{i-1/2})=\int q\,dx$. Los flujos de las caras se aproximan con diferencias centradas
+y la integral, con la regla del punto medio:
+\begin{equation}
+F_{i+1/2}=-k_{i+1/2}\,\frac{u_{i+1}-u_i}{\dx},\qquad F_{i+1/2}-F_{i-1/2}=q_i\,\dx ,
+\end{equation}
+lo que da, para $i=1,\dots,N-2$, la fila del sistema (dividida por $\dx$, de modo que todas las
+filas tienen unidades de flujo, W/m²):
+\begin{equation}
+-\frac{k_{i-1/2}}{\dx}\,u_{i-1}+\frac{k_{i-1/2}+k_{i+1/2}}{\dx}\,u_i-\frac{k_{i+1/2}}{\dx}\,u_{i+1}=q_i\,\dx .
+\label{eq:interior}
+\end{equation}
+Esta forma conservativa garantiza que el flujo que sale de una celda entra exactamente en la vecina.
+Si se desarrollara $(ku')'=k'u'+ku''$ y se discretizara cada término por separado, se perdería esa propiedad.
+
+\subsection{Conductividad en las interfaces}
+$k$ solo se evalúa en los nodos. Para la cara $i+1/2$ se consideran
+\begin{equation}
+k^{\mathrm{harm}}_{i+1/2}=\frac{2\,k_i\,k_{i+1}}{k_i+k_{i+1}},\qquad
+k^{\mathrm{arit}}_{i+1/2}=\frac{k_i+k_{i+1}}{2}.
+\end{equation}
+Ambas aproximan $k(x_{i+1/2})$ con error $O(\dx^2)$ si $k$ es suave, así que no cambian el orden
+formal. Se elige por defecto la \textbf{media armónica} por su significado físico: las dos mitades
+del segmento $[x_i,x_{i+1}]$ son resistencias térmicas en serie,
+$R=(\dx/2)/k_i+(\dx/2)/k_{i+1}$, y $\dx/R$ es exactamente la media armónica. Es exacta para
+materiales por capas con la interfaz en la cara, está dominada por el valor pequeño de $k$ (el que
+limita el flujo) y es positiva aunque $k$ varíe varios órdenes de magnitud. La aritmética sobrestima la
+conductancia cuando hay contraste fuerte (sección~\ref{sec:fisico}).
+
+\subsection{\texorpdfstring{Frontera de Dirichlet ($x=0$)}{Frontera de Dirichlet (x = 0)}}
+La fila 0 se sustituye por la ecuación identidad $u_0=u_0$ ($A_{00}=1$, $b_0=u_0$), que impone el
+valor exactamente. El flujo en $x=0$ no forma parte del sistema; se recupera a posteriori con el
+balance de la media celda del nodo 0: $F(0)=F_{1/2}-q_0\,\dx/2$.
+
+\subsection{\texorpdfstring{Frontera de Robin ($x=L$)}{Frontera de Robin (x = L)}}
+El nodo $N-1$ tiene la media celda $[x_{N-3/2},L]$. Su balance es
+$F(L)-F_{N-3/2}=q_{N-1}\dx/2$, y el flujo de frontera lo da directamente la condición de Robin,
+$F(L)=h(u_{N-1}-u_\infty)$:
+\begin{equation}
+-\frac{k_{N-3/2}}{\dx}\,u_{N-2}+\left(\frac{k_{N-3/2}}{\dx}+h\right)u_{N-1}
+=q_{N-1}\,\frac{\dx}{2}+h\,u_\infty .
+\label{eq:robin}
+\end{equation}
+No se necesitan nodos fantasma ni derivadas descentradas. Es importante incluir el término
+$q_{N-1}\dx/2$: si se omite (o si la condición se impone con la diferencia de primer orden
+$u'\approx(u_{N-1}-u_{N-2})/\dx$), el error en el flujo de frontera es $O(\dx)$ y el orden global
+baja a uno.
+
+\subsection{Estructura del sistema algebraico}
+Con $a_i=k_{i-1/2}/\dx$ y $c_i=k_{i+1/2}/\dx$, el sistema $A\mathbf u=\mathbf b$ es tridiagonal:
+\begin{equation}
+\begin{pmatrix}
+1 & 0 & & & \\
+-a_1 & a_1+c_1 & -c_1 & & \\
+ & \ddots & \ddots & \ddots & \\
+ & & -a_{N-2} & a_{N-2}+c_{N-2} & -c_{N-2}\\
+ & & & -a_{N-1} & a_{N-1}+h
+\end{pmatrix}
+\begin{pmatrix} u_0\\ u_1\\ \vdots\\ u_{N-2}\\ u_{N-1}\end{pmatrix}
+=
+\begin{pmatrix} u_0\\ q_1\dx\\ \vdots\\ q_{N-2}\dx\\ q_{N-1}\dx/2+h\,u_\infty\end{pmatrix}.
+\end{equation}
+$A$ es diagonalmente dominante (débilmente en las filas interiores; estrictamente en la de Robin si
+$h>0$) e irreducible, de modo que es no singular y el algoritmo de Thomas es estable sin pivotaje.
+Tiene $3N-4$ coeficientes no nulos y se almacena en formato disperso CSR.
+
+\subsection{Error de truncamiento y orden formal}
+Sustituyendo la solución exacta en \eqref{eq:interior}, desarrollando en serie de Taylor alrededor de
+$x_i$ y tomando $k$ exacto en las caras:
+\begin{equation}
+\tau_i=\frac{1}{\dx}\bigl(F_{i+1/2}-F_{i-1/2}\bigr)-q_i
+=-\frac{\dx^2}{24}\Bigl[(k\,u''')'+(k\,u')'''\Bigr]_{x_i}+O(\dx^4),
+\end{equation}
+que para $k$ constante se reduce al conocido $-\tfrac{\dx^2}{12}\,k\,u^{(4)}$. Las medias añaden otro
+término $O(\dx^2)$, ya que $k_{i\pm1/2}=k(x_{i\pm1/2})+O(\dx^2)$. En la media celda de Robin el
+residuo del balance es $O(\dx^2)$ en unidades de flujo; dividido por la anchura $\dx/2$, da un error
+de truncamiento local $O(\dx)$. Como solo afecta a un nodo, su contribución al error global sigue
+siendo $O(\dx^2)$, un resultado clásico de los esquemas de volúmenes finitos. El orden formal
+esperado es, por tanto, $\mathbf{p=2}$ en las normas $L^\infty$ y $L^2$.
+
+\subsection{Balance global discreto}
+Al sumar todas las filas de balance (interiores y Robin), los flujos internos se cancelan dos a dos
+(suma telescópica). Añadiendo la media celda del nodo 0 queda
+\begin{equation}
+F(L)-F(0)=h\,(u_{N-1}-u_\infty)-F(0)=\sum_{i=0}^{N-1}w_i\,q_i,\qquad
+w_0=w_{N-1}=\frac{\dx}{2},\quad w_i=\dx ,
+\end{equation}
+es decir, el esquema cumple exactamente la versión discreta de \eqref{eq:balance}, con la integral
+de $q$ calculada por la regla de los trapecios. El \textbf{defecto de balance}
+$|F(L)-F(0)-\sum_i w_iq_i|$ debe ser, pues, del orden del redondeo; comparado con la integral
+exacta, es $O(\dx^2)$.
+
+% ============================================================================ 3
+\section{Implementación y método de resolución}
+El código, en Python con NumPy y SciPy, forma parte del paquete \code{minipde}, y en él están
+separados el modelo, la discretización, la resolución y la visualización (anexo~\ref{ap:modulos}).
+\textbf{Sin parámetros fijados en el solver:} $L$, $k(x)$, $q(x)$, $u_0$, $h$ y $u_\infty$ viven en
+el objeto \code{StationaryDiffusionProblem}, y los valores de cada caso solo aparecen en el script de
+ejemplo. \textbf{Validación:} malla 1D uniforme y creciente sobre $[0,L]$ con $N\ge3$, $k>0$ y finita,
+$q$ finita, $h\ge0$ y nombres de media y método válidos; si algo falla, se lanza \code{ValueError}.
+\textbf{Resolución lineal:} SciPy \code{spsolve} (LU dispersa), NumPy \code{linalg.solve} (LAPACK) o
+\code{thomas} (propio, $O(N)$); el resultado incluye $A$, $\mathbf b$ y el residuo
+$\|A\mathbf u-\mathbf b\|_2$. \textbf{Reproducibilidad:} \code{python examples/activity1\_diffusion.py}
+regenera todas las figuras y tablas del informe, incluidos los números citados en el texto.
+
+% ============================================================================ 4
+\section{Verificación y diseño de los experimentos}
+\textbf{Pruebas automatizadas.} \code{pytest -q} ejecuta los 28 tests del proyecto y todos pasan.
+De ellos, 11 (10 funciones, una parametrizada para las dos medias) son de esta actividad
+(anexo~\ref{ap:tests}) y cubren el \textbf{ensamblaje} (estructura tridiagonal, coeficientes, filas
+de suma nula), las \textbf{condiciones de contorno} (filas de Dirichlet y Robin, límites $h\to0$ y
+$h\to\infty$), los \textbf{casos de referencia} (perfil lineal exacto y solución manufacturada con
+orden $>1.9$), la coherencia de $q(x)$, el residuo, el balance, la equivalencia de solvers y el
+rechazo de parámetros no admisibles.
+
+\textbf{Estudio de convergencia.} Caso A con $N=21,41,81$ y $161$ nodos (en cada paso se divide
+$\dx$ por dos), más $N=321$ y $641$ para confirmar el régimen asintótico. Se miden:
+\begin{equation}
+E_\infty=\max_i|u_i-u(x_i)|,\qquad E_2=\Bigl(\sum_i w_i\,[u_i-u(x_i)]^2\Bigr)^{1/2},\qquad
+p=\frac{\log(E_h/E_{h/2})}{\log 2},
+\end{equation}
+donde $E_2$, con pesos de trapecio, aproxima la norma continua y no crece con $N$. También se miden
+el residuo $\|A\mathbf u-\mathbf b\|_2$ y el defecto relativo del balance global. El caso B no tiene
+solución exacta, así que el error se mide frente a una referencia calculada en una malla anidada de
+5121 nodos (autoconvergencia).
+
+% ============================================================================ 5
+\section{Resultados y discusión}
+
+\subsection{Caso A: solución manufacturada}
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.8\textwidth]{fig1_mms_solucion.pdf}
+\caption{Izquierda: solución numérica ($N=21$, media armónica) frente a la manufacturada. Derecha:
+error puntual. Se divide por cuatro al duplicar la resolución y es máximo en $x=L$.}
+\label{fig:mms}
+\end{figure}
+
+\begin{table}[!htb]
+\centering\small
+\caption{Caso manufacturado con media armónica. Las filas $N=321$ y $641$ son refinamientos adicionales.}
+\label{tab:mms}
+\input{actividad1/tablas/tabla_mms_harmonic.tex}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.5\textwidth]{fig2_convergencia.pdf}
+\caption{Convergencia en escala log-log. Como $\log E=\log C+p\log h$, la pendiente de cada recta
+es el orden $p$ (leyenda: ajuste en las mallas exigidas); la punteada tiene pendiente 2.}
+\label{fig:conv}
+\end{figure}
+
+En las cuatro mallas exigidas, el orden observado es \pInfMin{} en $L^\infty$ y está entre
+\pLtwoMin{} y \pLtwoMax{} en $L^2$. Se mantiene en \pInfFinest{} con $N=321$ y $641$, así que la malla
+más gruesa ya está en el régimen asintótico y las estimaciones de $p$ son válidas. Esto confirma el
+orden formal deducido en la sección~2.7 y, en particular, que la media celda de Robin no lo degrada.
+El error es máximo en $x=L$ (figura~\ref{fig:mms}), donde el error de truncamiento local es
+$O(\dx)$, y nulo en $x=0$, donde la condición de Dirichlet se impone exactamente.
+
+Con $k$ suave, las dos medias dan errores casi idénticos: con $N=161$, \errInfHarm{} la armónica y
+\errInfArit{} la aritmética (la tabla completa está en el anexo~\ref{ap:arit}). El residuo crece
+algo con $N$, de \resMin{} a \resMax{}, porque el número de condición de $A$ crece como $N^2$; aun
+así está unos nueve órdenes de magnitud por debajo del error de discretización, de modo que el error
+de la resolución lineal es despreciable. El defecto relativo del balance global, inferior a
+\balMax, confirma que el esquema es conservativo.
+
+\subsection{Comparación de solvers lineales}
+En las seis mallas, las soluciones de NumPy y de Thomas difieren de la de SciPy como máximo en
+\solverDiffMax, con residuos equivalentes (anexo~\ref{ap:solvers}). Esto valida la implementación
+propia. Con $N=\NMax$, Thomas tarda \tThomasMax\,ms y SciPy \tScipyMax\,ms (ambos $O(N)$), frente a
+\tNumpyMax\,ms del solver denso, que escala como $O(N^3)$. Thomas es el método natural para este
+problema y es estable sin pivotaje porque $A$ es diagonalmente dominante.
+
+\subsection{Caso B: placa con gradiente funcional}
+\label{sec:fisico}
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{fig3_caso_fisico.pdf}
+\caption{Caso físico. Izquierda: $k(x)$ y $q(x)$. Centro: temperatura (referencia con $N=5121$, y
+$N=21$ con ambas medias). Derecha: autoconvergencia frente a la referencia.}
+\label{fig:fisico}
+\end{figure}
+
+\begin{table}[!htb]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Caso físico: temperatura de la cara expuesta, error frente a la referencia, orden, flujos y balance.}
+\label{tab:fisico}
+\input{actividad1/tablas/tabla_caso_fisico.tex}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.46\textwidth]{fig4_flujo_balance.pdf}
+\caption{Flujo de calor ($N=161$) y comprobación del balance $F(x)=F(0)+\int_0^x q\,ds$.}
+\label{fig:flujo}
+\end{figure}
+
+\textbf{Perfil obtenido.} La cara expuesta llega a $T(L)\approx\TLfis$\,°C, muy por debajo de los
+800\,°C del gas. La zona cerámica ($k\approx2$\,W/(m·K)) actúa como barrera térmica y concentra
+casi todo el salto de temperatura, mientras que la mitad metálica, unas veinte veces más
+conductora, apenas pasa de 30 a unos 70\,°C. La curvatura del perfil cerca de $x=L$ se debe tanto a
+la caída de $k$ como a la absorción de radiación. El flujo es negativo en todo el dominio, es decir,
+el calor va del gas hacia la cara refrigerada: entran $|F(L)|\approx\FLfis$\,kW/m² por convección,
+se suman $\int q\approx4.0$\,kW/m² absorbidos en la cerámica y salen
+$|F(0)|\approx\Fzerofis$\,kW/m² hacia el refrigerante. El flujo solo varía donde $q\neq0$, como
+exige el balance (figura~\ref{fig:flujo}).
+
+\textbf{Por qué la temperatura cambia más en la cerámica.} En régimen estacionario prácticamente
+el mismo flujo atraviesa toda la placa, y por la ley de Fourier $dT/dx=-F/k$: con el mismo $F$,
+la pendiente es inversamente proporcional a $k$. En la cara metálica,
+$dT/dx\approx\Fzerofis\cdot10^3/40\approx2$\,°C/mm; en la cerámica,
+$\approx\FLfis\cdot10^3/2\approx39$\,°C/mm, unas veinte veces más, como el cociente de
+conductividades. Es la analogía de la ley de Ohm: con la misma corriente, la mayor caída de tensión
+se produce en la resistencia mayor. \textbf{Interés práctico:} es el principio de las
+\emph{barreras térmicas} (recubrimientos cerámicos) de las turbinas de gas y los motores cohete:
+una capa cerámica fina soporta casi todo el salto de temperatura y protege al metal, que aquí
+permanece por debajo de unos 70\,°C con gases a 800\,°C.
+
+\textbf{Verificación del caso físico.} También aquí el orden es 2 y el balance discreto se cumple
+hasta el redondeo; frente a la integral exacta de $q$ el defecto decrece como $h^2$ (regla de los
+trapecios). El residuo absoluto (hasta \resFis) es mayor que en el caso A porque
+$\|\mathbf b\|\sim h\,u_\infty\sim10^5$\,W/m², pero en términos relativos es $\sim10^{-14}$. Con el
+contraste $20{:}1$, la \textbf{media armónica reduce el error casi a la mitad} en mallas gruesas
+(\errFisHarm\,°C frente a \errFisArit\,°C con $N=21$): la aritmética sobrestima la conductancia donde
+$k$ decrece. Ambas convergen a la misma solución con orden 2.
+
+% ============================================================================ 6
+\section{Conclusiones, limitaciones y mejoras}
+Se ha implementado un esquema conservativo de segundo orden para $-(ku')'=q$ con condiciones de
+Dirichlet y Robin, modular, validado y reproducible con un solo comando. La verificación confirma el
+orden formal ($p=2$ en $L^\infty$ y $L^2$ desde $N=21$), la imposición correcta de las fronteras,
+residuos despreciables y la conservación discreta de la energía hasta el redondeo. La media
+armónica es la opción más robusta con $k$ variable (igual de precisa con $k$ suave, claramente mejor
+con contrastes fuertes y exacta para capas), y el algoritmo de Thomas propio coincide con SciPy y
+NumPy con coste $O(N)$.
+
+\textbf{Limitaciones:} malla uniforme, $k$ independiente de la temperatura y fronteras fijas
+(Dirichlet a la izquierda, Robin a la derecha); con $k$ discontinua dentro de una celda el orden
+bajaría a uno. \textbf{Mejoras:} mallas no uniformes, contornos genéricos, $k(u)$ con Picard o
+Newton y extensión a la ecuación del calor (siguiente hito de MiniPDE) con el mismo operador.
+
+% ============================================================================ 7
+\section{Declaración de uso de inteligencia artificial}
+A continuación, se explica de manera detallada cuáles han sido las distintas formas y aplicaciones que ha tenido la inteligencia artificial a lo largo de la Actividad 1.
+\begin{itemize}\sloppy
+\item \textbf{Herramienta:} Claude Code (Anthropic, modelo Claude Opus 5.5), aplicación de escritorio.
+\item \textbf{Tareas:} propuesta de la estructura de módulos; redacción del código de las condiciones
+      de contorno, del modelo, de las funciones añadidas a los operadores y a la verificación, de los
+      tests y del script de ejemplo; propuesta de la solución manufacturada y del caso físico;
+      borrador de la sección del README y de este informe en \LaTeX.
+\item \textbf{Partes afectadas:} código de la Actividad 1, tests, figuras, tablas y redacción del informe.
+\item \textbf{Comprobaciones realizadas:} revisión de las diferencias de cada archivo antes de cada
+      commit, incluida la detección y el descarte de cambios accidentales sin guardar; ejecución de
+      \code{pytest -q} (28 tests superados) y del script de ejemplo, comprobando que el orden
+      observado es 2.000 en $L^\infty$ y $L^2$, que el residuo y el balance están en el nivel del
+      redondeo y que las figuras son coherentes; análisis de la justificación física del perfil del
+      caso B (ley de Fourier) y de la elección de los parámetros de ambos casos; comprobación del
+      número de archivos de cada commit y de la vista previa del README, que permitió detectar una
+      discrepancia en las instrucciones y una fórmula mal codificada; por último, la introducción
+      deliberada de un error en la frontera de Robin: se quitó el término $q_{N-1}\,\dx/2$ de la
+      ecuación~\eqref{eq:robin} (apartado~2.5) eliminando su equivalente en el código,
+      \code{0.5 * dx * q\_last}, de la línea 98 de \code{boundary\_conditions.py} (la línea 99 conserva,
+      comentada, la versión modificada, junto con la explicación). Fallaron 4 de los 28 tests: la fila
+      de contorno, el orden de la solución manufacturada con ambas medias (cayó de 2 a
+      $\approx1.02$, por el error $O(\dx)$ que introduce en el flujo de frontera) y el balance global
+      (falta el calor de la media celda). Después se restauró el archivo con \code{git restore}.
+\item \textbf{Cambios introducidos tras la revisión personal:} se añadió a la figura de convergencia
+      la pendiente medida y la indicación de escala logarítmica; se incorporó al caso físico la
+      explicación del gradiente de temperatura mediante la ley de Fourier y su relación con las
+      barreras térmicas; se documentó en el código, en español, la justificación de los parámetros de
+      los casos A y B, conservando los comentarios originales; se documentó en
+      \code{boundary\_conditions.py} la comprobación de la frontera de Robin (versión modificada
+      comentada en la línea 99, tests que fallaron y su motivo); se corrigió la fórmula del README;
+      y se organizó el trabajo en commits separados por componente.
+\end{itemize}
+
+% ============================================================================ 8
+\section{Referencias}
+\begin{enumerate}[label={[\arabic*]},leftmargin=*]
+\item R.\,J. LeVeque. \emph{Finite Difference Methods for Ordinary and Partial Differential Equations}. SIAM, 2007.
+\item S.\,V. Patankar. \emph{Numerical Heat Transfer and Fluid Flow}. Hemisphere, 1980 (cap.~4: conductividad de interfaz por media armónica).
+\item H.\,K. Versteeg y W. Malalasekera. \emph{An Introduction to Computational Fluid Dynamics: The Finite Volume Method}, 2.ª ed. Pearson, 2007.
+\item P.\,J. Roache. Code verification by the method of manufactured solutions. \emph{J. Fluids Eng.}, 124(1):4--10, 2002.
+\item F.\,P. Incropera, D.\,P. DeWitt, T.\,L. Bergman y A.\,S. Lavine. \emph{Fundamentals of Heat and Mass Transfer}, 6.ª ed. Wiley, 2007.
+\item C.\,R. Harris et al. Array programming with NumPy. \emph{Nature}, 585:357--362, 2020; P. Virtanen et al. SciPy 1.0. \emph{Nature Methods}, 17:261--272, 2020.
+\end{enumerate}
+
+% ============================================================================ anexos
+\clearpage
+\appendix
+\section{Reproducción de los resultados}
+\begin{verbatim}
+git clone https://github.com/AdeiJimenez10/minipde-jimenez.git
+cd minipde-jimenez
+git checkout actividad1-v1.0
+python -m venv .venv
+.venv\Scripts\Activate.ps1          # Linux/macOS: source .venv/bin/activate
+python -m pip install -e ".[dev]"
+python -m pytest -q
+python examples/activity1_diffusion.py
+cd reports
+pdflatex actividad1.tex             # dos veces
+\end{verbatim}
+Las figuras se guardan en \code{reports/actividad1/figuras/} (PNG y PDF) y las tablas en\\
+\code{reports/actividad1/tablas/} (CSV, Markdown y \LaTeX).
+
+\section{Caso manufacturado con media aritmética}
+\label{ap:arit}
+\begin{table}[H]
+\centering\small
+\caption{Caso manufacturado con media aritmética en las interfaces.}
+\input{actividad1/tablas/tabla_mms_arithmetic.tex}
+\end{table}
+
+\section{Tests de la Actividad 1}
+\label{ap:tests}
+\begin{table}[H]
+\centering\small
+\caption{Tests de \code{tests/test\_diffusion\_stationary.py}.}
+\begin{tabularx}{\textwidth}{>{\ttfamily\footnotesize}l X}
+\toprule
+\normalfont Test & Qué comprueba\\
+\midrule
+test\_interface\_means & valores de las medias; rechazo de $k\le0$ y de una media desconocida\\
+test\_assembly\_interior\_rows & matriz tridiagonal, coeficientes interiores, filas de suma nula\\
+test\_dirichlet\_and\_robin\_rows & filas y términos independientes de ambas fronteras; $u_0$ exacto\\
+test\_robin\_limits & $h\to\infty$ recupera $u(L)=u_\infty$; con $h=0$ y $q=0$ el perfil es constante\\
+test\_linear\_profile\_is\_exact & $k$ constante y $q=0$: la solución lineal se reproduce hasta el redondeo\\
+test\_manufactured\_source\_is\_consistent & $q$ analítica $=-(ku')'$ numérica; $u$ cumple la condición de Robin\\
+test\_manufactured\_second\_order & orden $>1.9$ en $L^\infty$ y $L^2$ para ambas medias\\
+test\_global\_balance\_and\_residual & residuo relativo $<10^{-12}$, balance $<10^{-11}$, flujos de frontera\\
+test\_thomas\_matches\_scipy & Thomas y NumPy coinciden con SciPy\\
+test\_invalid\_inputs & rechazo de parámetros no admisibles\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Organización del código}
+\label{ap:modulos}
+\begin{table}[H]
+\centering\small
+\caption{Organización del código.}
+\label{tab:modulos}
+\begin{tabularx}{\textwidth}{>{\ttfamily}l X}
+\toprule
+\normalfont Módulo & Responsabilidad\\
+\midrule
+mesh.py & malla uniforme validada (ya existente)\\
+boundary\_conditions.py & \code{DirichletBC}, \code{RobinBC} y sus filas del sistema\\
+operators.py & medias de interfaz y filas interiores (\code{diffusion\_stencil})\\
+models/diffusion\_stationary.py & problema, ensamblaje, resolución, flujos, balance, solución manufacturada\\
+linear\_solvers.py & algoritmo de Thomas propio, $O(N)$\\
+verification.py & errores $L^\infty$ y $L^2$ discreto, orden observado\\
+examples/activity1\_diffusion.py & estudio completo: figuras y tablas\\
+tests/test\_diffusion\_stationary.py & tests automatizados (anexo~\ref{ap:tests})\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Comparación detallada de solvers}
+\label{ap:solvers}
+\begin{table}[H]
+\centering\small
+\caption{Solvers en el caso A: tiempo (mínimo de 5 ejecuciones; depende del equipo), diferencia
+máxima con SciPy y residuo.}
+\input{actividad1/tablas/tabla_solvers.tex}
+\end{table}
+
+\end{document}
