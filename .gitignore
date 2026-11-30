@@ -42,3 +42,12 @@ figures/
 *.tmp
 *.bak
 ~$*
+
+# LaTeX (archivos auxiliares de compilación)
+*.aux
+*.log
+*.toc
+*.out
+*.synctex.gz
+*.fls
+*.fdb_latexmk
