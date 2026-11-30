@@ -96,3 +96,21 @@ def apply_robin_right(
     lower[-1] = -a
     diag[-1] = a + bc.h
     rhs[-1] = 0.5 * dx * q_last + bc.h * bc.u_inf
+    # rhs[-1] = bc.h * bc.u_inf
+    #
+    # COMPROBACIÓN DE LOS TESTS (Actividad 1, informe: sección 7, "Comprobaciones realizadas").
+    # Qué se hizo: se sustituyó temporalmente la línea 98 (la correcta) por la línea 99 (comentada),
+    # que suprime el término 0.5 * dx * q_last, es decir, el término q_{N-1} dx/2 de la
+    # ecuación (10) del informe (apartado 2.5, frontera de Robin): el calor generado en la
+    # media celda del último nodo.
+    # Por qué: para comprobar que los tests detectan un error típico en la frontera de Robin
+    # (el enunciado avisa de que un tratamiento incorrecto de Robin degrada el orden).
+    # Resultado de `pytest -q`: 4 tests fallidos de 28.
+    #   - test_dirichlet_and_robin_rows: el término independiente de la última fila ya no es
+    #     q dx/2 + h u_inf.
+    #   - test_manufactured_second_order[harmonic] y [arithmetic]: el orden observado cae de 2.00
+    #     a ~1.02-1.08, porque omitir q dx/2 introduce un error O(dx) en el flujo de la frontera.
+    #   - test_global_balance_and_residual: falta el calor generado en la media celda, de modo que
+    #     el balance F(L) - F(0) = sum(w_i q_i) deja de cumplirse y el defecto ya no es de redondeo.
+    # Después se restauró la versión correcta con `git restore src/minipde/boundary_conditions.py`
+    # y se comprobó que vuelven a pasar los 28 tests.
