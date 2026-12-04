@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -186,9 +188,19 @@ def _read_csv(path: Path) -> list[dict]:
         return list(csv.DictReader(fh))
 
 
-def _sci(value, digits: int = 2) -> str:
-    """Número en notación científica para LaTeX: $3.72\\times10^{-3}$."""
-    mantissa, exponent = f"{float(value):.{digits}e}".split("e")
+def _sci(value, digits: int = 2, bound: str | None = None) -> str:
+    """Número en notación científica para LaTeX: $3.72\\times10^{-3}$.
+
+    ``bound="upper"`` redondea la mantisa hacia arriba y ``bound="lower"`` hacia
+    abajo, para que las cotas que cita el informe ("inferiores a ...") sean
+    ciertas: 5.14e-12 se escribe 6e-12 como cota superior, no 5e-12.
+    """
+    value = float(value)
+    if bound is not None and value > 0.0:
+        scale = 10.0 ** (math.floor(math.log10(value)) - digits)
+        rounder = math.ceil if bound == "upper" else math.floor
+        value = rounder(round(value / scale, 9)) * scale
+    mantissa, exponent = f"{value:.{digits}e}".split("e")
     return f"${mantissa}\\times10^{{{int(exponent)}}}$"
 
 
@@ -256,9 +268,9 @@ def export_latex(tables: Path) -> None:
         "pInfFinest": _fix(harm[-1]["p Linf"], 4),
         "errInfHarm": _sci(harm[n_req - 1]["Error Linf"]),
         "errInfArit": _sci(arit[n_req - 1]["Error Linf"]),
-        "resMax": _sci(max(float(r[res_key]) for r in every_mms), 0),
-        "resMin": _sci(min(float(r[res_key]) for r in every_mms), 0),
-        "balMax": _sci(max(float(r["Balance (rel.)"]) for r in every_mms), 0),
+        "resMax": _sci(max(float(r[res_key]) for r in every_mms), 0, "upper"),
+        "resMin": _sci(min(float(r[res_key]) for r in every_mms), 0, "lower"),
+        "balMax": _sci(max(float(r["Balance (rel.)"]) for r in every_mms), 0, "upper"),
         "solverDiffMax": _sci(max(max(float(r["dif. máx. vs SciPy NumPy solve"]),
                                       float(r["dif. máx. vs SciPy Thomas (propio)"])) for r in sv)),
         "tThomasMax": f"{float(sv[-1]['t Thomas (propio) [ms]']):.2f}",
@@ -270,7 +282,7 @@ def export_latex(tables: Path) -> None:
         "Fzerofis": f"{abs(float(fis_h[-1]['F(0) [kW/m2]'])):.1f}",
         "errFisHarm": _sci(fis_h[0]["error vs ref. [C]"]),
         "errFisArit": _sci(fis_a[0]["error vs ref. [C]"]),
-        "resFis": _sci(max(float(r["Residuo"]) for r in fis), 0),
+        "resFis": _sci(max(float(r["Residuo"]) for r in fis), 0, "upper"),
     }
     text = "% Generado por examples/activity1_diffusion.py: no editar a mano.\n" + "".join(
         f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in values.items())
@@ -506,6 +518,13 @@ def main(argv: list[str] | None = None) -> None:
                         help="carpeta de salida (por defecto reports/actividad1)")
     parser.add_argument("--show", action="store_true", help="mostrar las figuras al terminar")
     args = parser.parse_args(argv)
+
+    # Las tablas usan caracteres como "‖" o "∞": se fuerza UTF-8 para que el script no falle
+    # cuando la salida no es una consola UTF-8 (Git Bash, tuberías o redirección a un archivo
+    # en Windows, donde Python usaría cp1252 y lanzaría UnicodeEncodeError).
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
 
     if not args.show:
         matplotlib.use("Agg")

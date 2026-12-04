@@ -97,21 +97,19 @@ Fecha de entrega & 6 de diciembre de 2026 \\
 % ============================================================================ resumen
 \section*{Resumen}
 \addcontentsline{toc}{section}{Resumen}
-Se desarrolla, dentro del proyecto MiniPDE, un solver reproducible para la ecuación de difusión
+Se desarrolla, en el proyecto MiniPDE, un solver reproducible para la ecuación de difusión
 estacionaria unidimensional $-(k u')' = q$ con conductividad variable, condición de Dirichlet en
 $x=0$ y condición convectiva de Robin en $x=L$. La ecuación se discretiza en forma conservativa
 mediante balances de flujo en volúmenes de control centrados en los nodos, con la conductividad de
 interfaz obtenida por media armónica (y, para comparar, aritmética). La frontera de Robin se trata
-con un balance en media celda que incluye la fuente, lo que mantiene el carácter conservativo y el
-orden dos. El sistema tridiagonal se resuelve con SciPy, NumPy y un algoritmo de Thomas propio, que
-coinciden hasta el redondeo. La verificación con una solución manufacturada en seis mallas
-($N=21$ a $641$) da un orden observado de \pInfMin{} en norma $L^\infty$ y entre \pLtwoMin{} y
-\pLtwoMax{} en $L^2$, residuos algebraicos inferiores a \resMax{} y un defecto del balance global
-de energía inferior a \balMax. Por último se estudia una placa de material con gradiente funcional
-metal--cerámica expuesta a gases a 800\,°C y con absorción volumétrica de radiación: la cara
-expuesta alcanza \TLfis\,°C, y la media armónica reduce el error en mallas gruesas casi a la mitad.
-Once tests automatizados cubren el ensamblaje, las condiciones de contorno, el caso de referencia,
-el orden y el balance.
+con un balance en media celda que incluye la fuente, conservando el orden dos. El sistema
+tridiagonal se resuelve con SciPy, NumPy y un algoritmo de Thomas propio, que coinciden hasta el
+redondeo. La verificación con una solución manufacturada en seis mallas ($N=21$ a $641$) da un
+orden observado de \pInfMin{} en $L^\infty$ y entre \pLtwoMin{} y \pLtwoMax{} en $L^2$, residuos
+inferiores a \resMax{} y un defecto del balance global inferior a \balMax. Por último se estudia
+una placa con gradiente funcional metal--cerámica expuesta a gases a 800\,°C: la cara expuesta
+alcanza \TLfis\,°C, y la media armónica reduce el error en mallas gruesas casi a la mitad. Once
+tests automatizados cubren ensamblaje, contornos, caso de referencia, orden y balance.
 
 % ============================================================================ 1
 \section{Formulación del problema y supuestos}
@@ -265,9 +263,9 @@ Con $a_i=k_{i-1/2}/\dx$ y $c_i=k_{i+1/2}/\dx$, el sistema $A\mathbf u=\mathbf b$
 =
 \begin{pmatrix} u_0\\ q_1\dx\\ \vdots\\ q_{N-2}\dx\\ q_{N-1}\dx/2+h\,u_\infty\end{pmatrix}.
 \end{equation}
-$A$ es diagonalmente dominante (débilmente en las filas interiores; estrictamente en la de Robin si
-$h>0$) e irreducible, de modo que es no singular y el algoritmo de Thomas es estable sin pivotaje.
-Tiene $3N-4$ coeficientes no nulos y se almacena en formato disperso CSR.
+La fila 0 solo fija $u_0$; el bloque de $u_1,\dots,u_{N-1}$ es irreducible y diagonalmente
+dominante (estrictamente en la fila 1 y, si $h>0$, en la de Robin), así que $A$ es no singular
+incluso con $h=0$ y Thomas es estable sin pivotaje. Tiene $3N-3$ coeficientes no nulos (formato CSR).
 
 \subsection{Error de truncamiento y orden formal}
 Sustituyendo la solución exacta en \eqref{eq:interior}, desarrollando en serie de Taylor alrededor de
@@ -365,8 +363,8 @@ $O(\dx)$, y nulo en $x=0$, donde la condición de Dirichlet se impone exactament
 
 Con $k$ suave, las dos medias dan errores casi idénticos: con $N=161$, \errInfHarm{} la armónica y
 \errInfArit{} la aritmética (la tabla completa está en el anexo~\ref{ap:arit}). El residuo crece
-algo con $N$, de \resMin{} a \resMax{}, porque el número de condición de $A$ crece como $N^2$; aun
-así está unos nueve órdenes de magnitud por debajo del error de discretización, de modo que el error
+algo con $N$, siempre entre \resMin{} y \resMax{}, porque el número de condición de $A$ crece como
+$N^2$; aun así está al menos seis órdenes de magnitud por debajo del error de discretización, de modo que el error
 de la resolución lineal es despreciable. El defecto relativo del balance global, inferior a
 \balMax, confirma que el esquema es conservativo.
 
@@ -374,7 +372,8 @@ de la resolución lineal es despreciable. El defecto relativo del balance global
 En las seis mallas, las soluciones de NumPy y de Thomas difieren de la de SciPy como máximo en
 \solverDiffMax, con residuos equivalentes (anexo~\ref{ap:solvers}). Esto valida la implementación
 propia. Con $N=\NMax$, Thomas tarda \tThomasMax\,ms y SciPy \tScipyMax\,ms (ambos $O(N)$), frente a
-\tNumpyMax\,ms del solver denso, que escala como $O(N^3)$. Thomas es el método natural para este
+\tNumpyMax\,ms del solver denso (coste teórico $O(N^3)$, aunque con estos tamaños domina el coste
+fijo de LAPACK). Thomas es el método natural para este
 problema y es estable sin pivotaje porque $A$ es diagonalmente dominante.
 
 \subsection{Caso B: placa con gradiente funcional}
@@ -397,7 +396,7 @@ $N=21$ con ambas medias). Derecha: autoconvergencia frente a la referencia.}
 
 \begin{figure}[!htb]
 \centering
-\includegraphics[width=0.46\textwidth]{fig4_flujo_balance.pdf}
+\includegraphics[width=0.43\textwidth]{fig4_flujo_balance.pdf}
 \caption{Flujo de calor ($N=161$) y comprobación del balance $F(x)=F(0)+\int_0^x q\,ds$.}
 \label{fig:flujo}
 \end{figure}
@@ -471,6 +470,9 @@ A continuación, se explica de manera detallada cuáles han sido las distintas f
       de contorno, el orden de la solución manufacturada con ambas medias (cayó de 2 a
       $\approx1.02$, por el error $O(\dx)$ que introduce en el flujo de frontera) y el balance global
       (falta el calor de la media celda). Después se restauró el archivo con \code{git restore}.
+      Una revisión final con la IA desde un clon limpio de la etiqueta detectó tres errores,
+      comprobados antes de corregirlos: la salida del script en Windows, el recuento de no
+      nulos de $A$ ($3N-3$, no $3N-4$) y una cota del residuo.
 \item \textbf{Cambios introducidos tras la revisión personal:} se añadió a la figura de convergencia
       la pendiente medida y la indicación de escala logarítmica; se incorporó al caso físico la
       explicación del gradiente de temperatura mediante la ley de Fourier y su relación con las
@@ -478,19 +480,22 @@ A continuación, se explica de manera detallada cuáles han sido las distintas f
       los casos A y B, conservando los comentarios originales; se documentó en
       \code{boundary\_conditions.py} la comprobación de la frontera de Robin (versión modificada
       comentada en la línea 99, tests que fallaron y su motivo); se corrigió la fórmula del README;
-      y se organizó el trabajo en commits separados por componente.
+      se organizó el trabajo en commits separados por componente; y se corrigieron los puntos de la
+      revisión final (además, se acortó el resumen).
 \end{itemize}
 
 % ============================================================================ 8
 \section{Referencias}
-\begin{enumerate}[label={[\arabic*]},leftmargin=*]
+{\small
+\begin{enumerate}[label={[\arabic*]},leftmargin=*,itemsep=0pt]
 \item R.\,J. LeVeque. \emph{Finite Difference Methods for Ordinary and Partial Differential Equations}. SIAM, 2007.
-\item S.\,V. Patankar. \emph{Numerical Heat Transfer and Fluid Flow}. Hemisphere, 1980 (cap.~4: conductividad de interfaz por media armónica).
+\item S.\,V. Patankar. \emph{Numerical Heat Transfer and Fluid Flow}. Hemisphere, 1980 (cap.~4: media armónica).
 \item H.\,K. Versteeg y W. Malalasekera. \emph{An Introduction to Computational Fluid Dynamics: The Finite Volume Method}, 2.ª ed. Pearson, 2007.
 \item P.\,J. Roache. Code verification by the method of manufactured solutions. \emph{J. Fluids Eng.}, 124(1):4--10, 2002.
 \item F.\,P. Incropera, D.\,P. DeWitt, T.\,L. Bergman y A.\,S. Lavine. \emph{Fundamentals of Heat and Mass Transfer}, 6.ª ed. Wiley, 2007.
 \item C.\,R. Harris et al. Array programming with NumPy. \emph{Nature}, 585:357--362, 2020; P. Virtanen et al. SciPy 1.0. \emph{Nature Methods}, 17:261--272, 2020.
 \end{enumerate}
+}
 
 % ============================================================================ anexos
 \clearpage
